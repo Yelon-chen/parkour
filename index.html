@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Parkour Swing Run</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="game-shell">
+      <section class="hud">
+        <div>
+          <h1>Parkour Swing Run</h1>
+          <p>Press space to chain jumps, dodge airplanes, and restart after a crash.</p>
+        </div>
+        <div class="scoreboard">
+          <span>Distance: <strong id="distance">0</strong>m</span>
+          <span>Best: <strong id="best">0</strong>m</span>
+        </div>
+      </section>
+
+      <canvas id="game" width="1100" height="620" aria-label="Parkour game"></canvas>
+
+      <section class="footer-bar">
+        <p id="status">Run right, leap over cars, duck under airplanes, and chain jumps across huge gaps.</p>
+      </section>
+    </main>
+
+    <script src="./game.js"></script>
+  </body>
+</html>
