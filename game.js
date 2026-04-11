@@ -120,8 +120,11 @@ function update(dt) {
 
   maybeSpawnGap();
 
+  const previousBottom = runner.y;
+  const previousTop = runner.y - runner.height;
   runner.vy += GRAVITY * dt;
   runner.y += runner.vy * dt;
+  runner.onGround = false;
 
   const runnerTop = runner.y - runner.height;
   if (runnerTop <= CEILING_Y) {
@@ -164,20 +167,28 @@ function update(dt) {
   }
 
   const activeGap = gaps.find((gap) => runner.x > gap.x && runner.x < gap.x + gap.width);
-  if (activeGap && runner.y >= GROUND_Y) {
+  const landing = findPlatformLanding(previousBottom);
+  if (landing) {
+    runner.y = landing.y;
+    runner.vy = 0;
+    runner.onGround = true;
+    runner.jumpsUsed = 0;
+  }
+
+  if (activeGap && runner.y >= GROUND_Y && !landing) {
     endRun("You dropped into a gap. Chain your jumps to clear it.");
     return;
   }
 
   for (const obstacle of obstacles) {
-    if (collides(runner, obstacle)) {
+    if (isHazardCollision(obstacle, previousBottom, previousTop)) {
       endRun("You hit a car. Press space or left click to restart.");
       break;
     }
   }
 
   for (const airplane of airplanes) {
-    if (collides(runner, airplane)) {
+    if (isHazardCollision(airplane, previousBottom, previousTop)) {
       endRun("You clipped an airplane. Stay under the ceiling and weave through the air traffic.");
       break;
     }
@@ -188,6 +199,7 @@ function spawnObstacle() {
   const width = randomRange(88, 128);
   const height = randomRange(42, 56);
   obstacles.push({
+    type: "car",
     x: canvas.width + width,
     y: GROUND_Y - height,
     width,
@@ -201,6 +213,7 @@ function spawnAirplane() {
   const width = randomRange(118, 164);
   const height = randomRange(36, 48);
   airplanes.push({
+    type: "plane",
     x: canvas.width + width + randomRange(40, 180),
     y: randomRange(CEILING_Y + 16, GROUND_Y - 210),
     width,
@@ -212,21 +225,269 @@ function spawnAirplane() {
 }
 
 function collides(player, obstacle) {
+  const runnerBox = getRunnerBox(player);
+  const obstaclePolygon = getObstaclePolygon(obstacle);
+  return rectIntersectsPolygon(runnerBox, obstaclePolygon);
+}
+
+function overlapsHorizontally(player, obstacle) {
   const playerLeft = player.x - player.width / 2;
   const playerRight = player.x + player.width / 2;
-  const playerTop = player.y - player.height;
-  const playerBottom = player.y;
+  return playerRight > obstacle.x && playerLeft < obstacle.x + obstacle.width;
+}
 
-  const obstacleLeft = obstacle.x;
-  const obstacleRight = obstacle.x + obstacle.width;
-  const obstacleTop = obstacle.y;
-  const obstacleBottom = obstacle.y + obstacle.height;
+function findPlatformLanding(previousBottom) {
+  if (runner.vy < 0) {
+    return null;
+  }
+
+  const platforms = [...obstacles, ...airplanes];
+  let bestLanding = null;
+
+  for (const platform of platforms) {
+    if (!overlapsHorizontally(runner, platform)) {
+      continue;
+    }
+
+    const platformTop = getLandingSurfaceY(platform, runner);
+    if (platformTop === null) {
+      continue;
+    }
+
+    const withinLandingWindow =
+      previousBottom <= platformTop + 2 && runner.y >= platformTop && runner.y <= platformTop + 30;
+
+    if (!withinLandingWindow) {
+      continue;
+    }
+
+    if (!bestLanding || platformTop < bestLanding.y) {
+      bestLanding = { y: platformTop, platform };
+    }
+  }
+
+  return bestLanding;
+}
+
+function isHazardCollision(obstacle, previousBottom, previousTop) {
+  if (!collides(runner, obstacle)) {
+    return false;
+  }
+
+  const landingSurfaceY = getLandingSurfaceY(obstacle, runner);
+  const landedOnTop =
+    landingSurfaceY !== null &&
+    runner.vy >= 0 &&
+    previousBottom <= landingSurfaceY + 2 &&
+    runner.y <= landingSurfaceY + 1;
+
+  if (landedOnTop) {
+    return false;
+  }
+
+  const hitFromBelow = previousTop >= obstacle.y + obstacle.height - 2 && runner.y - runner.height < obstacle.y + obstacle.height;
+  if (hitFromBelow) {
+    return true;
+  }
+
+  return true;
+}
+
+function getRunnerBox(player) {
+  return {
+    left: player.x - player.width / 2,
+    right: player.x + player.width / 2,
+    top: player.y - player.height,
+    bottom: player.y,
+  };
+}
+
+function getObstaclePolygon(obstacle) {
+  if (obstacle.type === "plane") {
+    return getPlanePolygon(obstacle);
+  }
+
+  return getCarPolygon(obstacle);
+}
+
+function getCarPolygon(obstacle) {
+  const roofHeight = obstacle.height * 0.45;
+  return [
+    { x: obstacle.x, y: obstacle.y + obstacle.height },
+    { x: obstacle.x, y: obstacle.y + roofHeight },
+    { x: obstacle.x + obstacle.width * 0.18, y: obstacle.y + roofHeight },
+    { x: obstacle.x + obstacle.width * 0.34, y: obstacle.y },
+    { x: obstacle.x + obstacle.width * 0.72, y: obstacle.y },
+    { x: obstacle.x + obstacle.width * 0.87, y: obstacle.y + roofHeight },
+    { x: obstacle.x + obstacle.width, y: obstacle.y + roofHeight },
+    { x: obstacle.x + obstacle.width, y: obstacle.y + obstacle.height },
+  ];
+}
+
+function getPlanePolygon(obstacle) {
+  const wingY = obstacle.y + obstacle.height * 0.52;
+  const tailX = obstacle.x + obstacle.width * 0.16;
+  const noseX = obstacle.x + obstacle.width;
+  return [
+    { x: obstacle.x + obstacle.width * 0.04, y: obstacle.y - obstacle.height * 0.08 },
+    { x: tailX, y: obstacle.y + obstacle.height * 0.22 },
+    { x: obstacle.x + obstacle.width * 0.58, y: obstacle.y - obstacle.height * 0.2 },
+    { x: obstacle.x + obstacle.width * 0.72, y: obstacle.y + obstacle.height * 0.14 },
+    { x: noseX, y: obstacle.y + obstacle.height * 0.5 },
+    { x: obstacle.x + obstacle.width * 0.72, y: obstacle.y + obstacle.height * 0.86 },
+    { x: obstacle.x + obstacle.width * 0.6, y: obstacle.y + obstacle.height * 1.08 },
+    { x: obstacle.x + obstacle.width * 0.38, y: wingY + 2 },
+    { x: tailX, y: obstacle.y + obstacle.height * 0.78 },
+    { x: obstacle.x + obstacle.width * 0.09, y: obstacle.y + obstacle.height * 0.4 },
+  ];
+}
+
+function getLandingSurfaceY(obstacle, player) {
+  const runnerBox = getRunnerBox(player);
+  const sampleXs = [
+    Math.max(obstacle.x + 1, Math.min(obstacle.x + obstacle.width - 1, player.x)),
+    Math.max(obstacle.x + 1, Math.min(obstacle.x + obstacle.width - 1, runnerBox.left + 4)),
+    Math.max(obstacle.x + 1, Math.min(obstacle.x + obstacle.width - 1, runnerBox.right - 4)),
+  ];
+
+  let surfaceY = null;
+  for (const sampleX of sampleXs) {
+    const y = getPolygonTopYAtX(getObstaclePolygon(obstacle), sampleX);
+    if (y === null) {
+      continue;
+    }
+
+    surfaceY = surfaceY === null ? y : Math.min(surfaceY, y);
+  }
+
+  return surfaceY;
+}
+
+function getPolygonTopYAtX(polygon, x) {
+  let topY = null;
+
+  for (let i = 0; i < polygon.length; i += 1) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    const minX = Math.min(a.x, b.x);
+    const maxX = Math.max(a.x, b.x);
+
+    if (x < minX || x > maxX) {
+      continue;
+    }
+
+    if (a.x === b.x) {
+      topY = topY === null ? Math.min(a.y, b.y) : Math.min(topY, a.y, b.y);
+      continue;
+    }
+
+    const t = (x - a.x) / (b.x - a.x);
+    const y = a.y + (b.y - a.y) * t;
+    topY = topY === null ? y : Math.min(topY, y);
+  }
+
+  return topY;
+}
+
+function rectIntersectsPolygon(rect, polygon) {
+  const rectPoints = [
+    { x: rect.left, y: rect.top },
+    { x: rect.right, y: rect.top },
+    { x: rect.right, y: rect.bottom },
+    { x: rect.left, y: rect.bottom },
+  ];
+
+  for (const point of rectPoints) {
+    if (pointInPolygon(point, polygon)) {
+      return true;
+    }
+  }
+
+  for (const point of polygon) {
+    if (point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom) {
+      return true;
+    }
+  }
+
+  for (let i = 0; i < polygon.length; i += 1) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+
+    if (
+      lineIntersectsRect(a, b, rect)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function lineIntersectsRect(a, b, rect) {
+  const edges = [
+    [{ x: rect.left, y: rect.top }, { x: rect.right, y: rect.top }],
+    [{ x: rect.right, y: rect.top }, { x: rect.right, y: rect.bottom }],
+    [{ x: rect.right, y: rect.bottom }, { x: rect.left, y: rect.bottom }],
+    [{ x: rect.left, y: rect.bottom }, { x: rect.left, y: rect.top }],
+  ];
+
+  return edges.some(([c, d]) => segmentsIntersect(a, b, c, d));
+}
+
+function pointInPolygon(point, polygon) {
+  let inside = false;
+
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+
+    const intersects =
+      yi > point.y !== yj > point.y &&
+      point.x < ((xj - xi) * (point.y - yi)) / (yj - yi || 1e-9) + xi;
+
+    if (intersects) {
+      inside = !inside;
+    }
+  }
+
+  return inside;
+}
+
+function segmentsIntersect(a, b, c, d) {
+  const o1 = orientation(a, b, c);
+  const o2 = orientation(a, b, d);
+  const o3 = orientation(c, d, a);
+  const o4 = orientation(c, d, b);
+
+  if (o1 !== o2 && o3 !== o4) {
+    return true;
+  }
 
   return (
-    playerRight > obstacleLeft &&
-    playerLeft < obstacleRight &&
-    playerBottom > obstacleTop &&
-    playerTop < obstacleBottom
+    (o1 === 0 && onSegment(a, c, b)) ||
+    (o2 === 0 && onSegment(a, d, b)) ||
+    (o3 === 0 && onSegment(c, a, d)) ||
+    (o4 === 0 && onSegment(c, b, d))
+  );
+}
+
+function orientation(a, b, c) {
+  const value = (b.y - a.y) * (c.x - b.x) - (b.x - a.x) * (c.y - b.y);
+  if (Math.abs(value) < 0.0001) {
+    return 0;
+  }
+
+  return value > 0 ? 1 : 2;
+}
+
+function onSegment(a, b, c) {
+  return (
+    b.x <= Math.max(a.x, c.x) &&
+    b.x >= Math.min(a.x, c.x) &&
+    b.y <= Math.max(a.y, c.y) &&
+    b.y >= Math.min(a.y, c.y)
   );
 }
 
